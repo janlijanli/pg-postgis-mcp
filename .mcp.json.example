@@ -1,0 +1,13 @@
+{
+  "//": "Copy the two entries into your project's .mcp.json (or ~/.claude.json) while the stack is up. Both servers speak streamable HTTP on localhost; adjust the ports if you changed MCP_ADVANCED_PORT / MCP_SIMPLE_PORT in .env.",
+  "mcpServers": {
+    "swiss-geo": {
+      "type": "http",
+      "url": "http://localhost:8808/mcp"
+    },
+    "swiss-geo-simple": {
+      "type": "http",
+      "url": "http://localhost:8809/mcp"
+    }
+  }
+}

@@ -1,0 +1,171 @@
+# ===========================================================================
+# pg-postgis-mcp -- PostGIS + two MCP servers over Swiss open geodata.
+#
+#   docker compose up
+#
+# brings up the database, provisions the schema, downloads and loads the data,
+# and then starts both MCP servers. The first run downloads ~90 MB and takes a
+# few minutes; afterwards the data sits in a volume and start-up is seconds.
+#
+# Host ports are deliberately unusual to stay out of the way of other local
+# stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP).
+# ===========================================================================
+
+name: pg-postgis-mcp
+
+x-db-env: &db-env
+  PGHOST: db
+  PGPORT: "5432"
+  PGDATABASE: ${POSTGRES_DB:-geodata}
+
+services:
+  # ------------------------------------------------------------------ database
+  db:
+    # The official postgis/postgis image publishes amd64 only -- including its
+    # Alpine tags -- so on Apple Silicon or a Raspberry Pi it runs under
+    # emulation. imresamu/postgis is the same build pipeline (ImreSamu
+    # maintains postgis/docker-postgis) with arm64 added, and is Alpine-based.
+    # Set POSTGIS_IMAGE=postgis/postgis:17-3.6-alpine on amd64 if you prefer
+    # the official repository.
+    image: ${POSTGIS_IMAGE:-imresamu/postgis:17-3.6-alpine3.23}
+    container_name: pgmcp-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-geodata}
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      # Consumed by db/initdb/00_init.sh, not by the image itself.
+      GEO_OWNER_PASSWORD: ${GEO_OWNER_PASSWORD:?set GEO_OWNER_PASSWORD in .env}
+      GEO_READER_PASSWORD: ${GEO_READER_PASSWORD:?set GEO_READER_PASSWORD in .env}
+      GEO_SRID: ${GEO_SRID:-2056}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-32MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-256MB}
+      - -c
+      - max_parallel_workers_per_gather=${PG_PARALLEL_WORKERS:-2}
+      - -c
+      - log_min_duration_statement=${PG_LOG_MIN_DURATION:-2000}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Only 00_init.sh is in initdb/, so the entrypoint runs exactly one
+      # script; it applies db/sql/*.sql in order with the passwords injected.
+      - ./db/initdb:/docker-entrypoint-initdb.d:ro
+      - ./db/sql:/opt/geo/sql:ro
+    ports:
+      - "${DB_HOST_PORT:-54329}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-postgres} -d ${POSTGRES_DB:-geodata}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # --------------------------------------------------------------- data loader
+  # Runs once per `docker compose up` and exits. It is a normal service rather
+  # than a profile so that a single `up` on a clean machine really does load the
+  # data; it short-circuits in seconds when the data is already there.
+  loader:
+    build:
+      context: ./loader
+    image: pgmcp-loader:0.1.0
+    container_name: pgmcp-loader
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+      PGUSER: geo_owner
+      PGPASSWORD: ${GEO_OWNER_PASSWORD:?}
+      MADD_CANTONS: ${MADD_CANTONS:-bs}
+      SB3D_EDITION: ${SB3D_EDITION:-swissboundaries3d_2026-01}
+      LOAD_PLZ: ${LOAD_PLZ:-1}
+      FORCE_DOWNLOAD: ${FORCE_DOWNLOAD:-0}
+      SKIP_IF_LOADED: ${SKIP_IF_LOADED:-1}
+    volumes:
+      # Downloads are cached here, so a rebuild or a reload does not re-fetch.
+      - geocache:/cache
+    restart: "no"
+
+  # ------------------------------------------------- MCP server: advanced (py)
+  mcp-advanced:
+    build:
+      context: ./mcp-advanced
+    image: pgmcp-advanced:0.1.0
+    container_name: pgmcp-advanced
+    depends_on:
+      db:
+        condition: service_healthy
+      loader:
+        condition: service_completed_successfully
+    environment:
+      <<: *db-env
+      # Read-only role. The advanced server never needs more.
+      PGUSER: geo_reader
+      PGPASSWORD: ${GEO_READER_PASSWORD:?}
+      PGAPPNAME: pg-postgis-mcp-advanced
+      MCP_TRANSPORT: ${MCP_ADVANCED_TRANSPORT:-streamable-http}
+      MCP_HTTP_PORT: "8000"
+      MCP_HTTP_PATH: ${MCP_HTTP_PATH:-/mcp}
+      # The container's own healthcheck speaks to 127.0.0.1:8000, the host
+      # reaches it as localhost:<published port>; both Host values must be
+      # allowed or the SDK's DNS-rebinding check answers 421.
+      MCP_ALLOWED_HOSTS: ${MCP_ADVANCED_ALLOWED_HOSTS:-localhost,127.0.0.1,localhost:8000,127.0.0.1:8000,localhost:8808,127.0.0.1:8808,mcp-advanced:8000,mcp-advanced}
+      MCP_LOG_DIR: /var/log/mcp
+      MCP_LOG_LEVEL: ${MCP_LOG_LEVEL:-INFO}
+      MCP_MAX_ROWS: ${MCP_MAX_ROWS:-500}
+      MCP_ALLOW_RAW_SQL: ${MCP_ALLOW_RAW_SQL:-1}
+      MCP_POOL_MIN: ${MCP_POOL_MIN:-1}
+      MCP_POOL_MAX: ${MCP_POOL_MAX:-8}
+    volumes:
+      - mcplogs:/var/log/mcp
+    ports:
+      - "${MCP_ADVANCED_PORT:-8808}:8000"
+    restart: unless-stopped
+    healthcheck:
+      # An unsupported method is enough: a JSON-RPC error means the endpoint is
+      # alive and speaking the protocol.
+      test: ["CMD-SHELL", "python -c \"import urllib.request,json; r=urllib.request.Request('http://127.0.0.1:8000/mcp', data=json.dumps({'jsonrpc':'2.0','id':1,'method':'ping'}).encode(), headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}); urllib.request.urlopen(r, timeout=5)\" || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  # --------------------------------------------------- MCP server: simple (sh)
+  mcp-simple:
+    build:
+      context: ./mcp-simple
+    image: pgmcp-simple:0.1.0
+    container_name: pgmcp-simple
+    depends_on:
+      db:
+        condition: service_healthy
+      loader:
+        condition: service_completed_successfully
+    environment:
+      <<: *db-env
+      PGUSER: geo_reader
+      PGPASSWORD: ${GEO_READER_PASSWORD:?}
+      MCP_LOG_FILE: /var/log/mcp/simple.jsonl
+      MCP_MAX_ROWS: ${MCP_MAX_ROWS:-200}
+      MCP_HTTP_PORT: "8000"
+      # mcp-proxy applies the same Host check and refuses a wildcard, so the
+      # reachable authorities are listed explicitly.
+      MCP_ALLOWED_HOSTS: ${MCP_SIMPLE_ALLOWED_HOSTS:-localhost,127.0.0.1,localhost:8000,127.0.0.1:8000,localhost:8809,127.0.0.1:8809,mcp-simple:8000,mcp-simple}
+    volumes:
+      - mcplogs:/var/log/mcp
+    ports:
+      - "${MCP_SIMPLE_PORT:-8809}:8000"
+    restart: unless-stopped
+    stdin_open: true
+    tty: false
+
+volumes:
+  pgdata:
+  geocache:
+  mcplogs:
