@@ -1,0 +1,85 @@
+{
+  "manifest_version": "0.2",
+  "version": "0.1.0",
+  "author": {
+    "name": "Jan Liechti",
+    "url": "https://github.com/janlijanli"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/janlijanli/pg-postgis-mcp"
+  },
+  "homepage": "https://github.com/janlijanli/pg-postgis-mcp",
+  "documentation": "https://github.com/janlijanli/pg-postgis-mcp#readme",
+  "license": "MIT",
+  "icon": "icon.png",
+  "keywords": [
+    "postgis",
+    "postgresql",
+    "geospatial",
+    "gis",
+    "switzerland",
+    "gwr",
+    "swisstopo",
+    "openstreetdata"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "name": "swiss-geo-simple",
+  "display_name": "Swiss geodata — PostGIS (simple shell server)",
+  "description": "The deliberately primitive half of the pg-postgis-mcp playground: a 200-line shell script serving four tools over the same database.",
+  "long_description": "Talks to the `pgmcp-simple` container of the pg-postgis-mcp playground. That server is a POSIX shell script with no framework and no SDK — it reads JSON-RPC on stdin, runs one psql per call and prints the result — and exists as a contrast to the Python one.\n\n**The stack has to be running**: `docker compose up -d` in your pg-postgis-mcp checkout.",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/run.sh",
+    "mcp_config": {
+      "command": "${__dirname}/server/run.sh",
+      "args": [],
+      "env": {
+        "PGMCP_MODE": "simple",
+        "PGMCP_CONTAINER": "pgmcp-simple",
+        "PGMCP_DOCKER": "${user_config.docker_path}",
+        "PGMCP_CONTAINER_OVERRIDE": "${user_config.container_name}"
+      }
+    }
+  },
+  "user_config": {
+    "docker_path": {
+      "type": "string",
+      "title": "Path to the docker binary",
+      "description": "Leave empty to look in the usual places (/usr/local/bin, /opt/homebrew/bin, Rancher, Docker Desktop). Set it if your install is elsewhere — find it with: which docker",
+      "required": false,
+      "default": ""
+    },
+    "container_name": {
+      "type": "string",
+      "title": "Container name",
+      "description": "Only change this if you renamed the container in docker-compose.yml.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "tools": [
+    {
+      "name": "db_info",
+      "description": "PostGIS version, row counts per table, and the provenance and licence of every loaded dataset."
+    },
+    {
+      "name": "building_by_egid",
+      "description": "Returns one building from the Swiss building register by its federal building identifier (EGID), with its addresses and dwelling count."
+    },
+    {
+      "name": "find_address",
+      "description": "Case-insensitive substring search over street name, house number, postcode and locality."
+    },
+    {
+      "name": "buildings_per_municipality",
+      "description": "Number of buildings and dwellings per municipality, optionally restricted to one canton."
+    }
+  ],
+  "tools_generated": false
+}

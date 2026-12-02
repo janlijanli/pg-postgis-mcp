@@ -1,0 +1,113 @@
+{
+  "manifest_version": "0.2",
+  "version": "0.1.0",
+  "author": {
+    "name": "Jan Liechti",
+    "url": "https://github.com/janlijanli"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/janlijanli/pg-postgis-mcp"
+  },
+  "homepage": "https://github.com/janlijanli/pg-postgis-mcp",
+  "documentation": "https://github.com/janlijanli/pg-postgis-mcp#readme",
+  "license": "MIT",
+  "icon": "icon.png",
+  "keywords": [
+    "postgis",
+    "postgresql",
+    "geospatial",
+    "gis",
+    "switzerland",
+    "gwr",
+    "swisstopo",
+    "openstreetdata"
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "name": "swiss-geo",
+  "display_name": "Swiss geodata — PostGIS (advanced)",
+  "description": "Spatial tools over the Swiss building register and administrative boundaries in PostGIS: address search, nearest neighbour, bounding box, buffers, reverse geocoding and aggregation.",
+  "long_description": "Talks to the `pgmcp-advanced` container of the pg-postgis-mcp playground, which serves real Swiss open geodata from PostGIS: the federal register of buildings and dwellings (GWR, BFS), swissBOUNDARIES3D and the official postcode perimeters (swisstopo).\n\nCoordinates go in and come out as WGS84 longitude/latitude; distances are metres measured in LV95, so they are true ground distances; geometry output is GeoJSON.\n\n**The stack has to be running**: `docker compose up -d` in your pg-postgis-mcp checkout. Every call is logged and can be watched as a chat at http://localhost:8810.",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/run.sh",
+    "mcp_config": {
+      "command": "${__dirname}/server/run.sh",
+      "args": [],
+      "env": {
+        "PGMCP_MODE": "advanced",
+        "PGMCP_CONTAINER": "pgmcp-advanced",
+        "PGMCP_DOCKER": "${user_config.docker_path}",
+        "PGMCP_CONTAINER_OVERRIDE": "${user_config.container_name}"
+      }
+    }
+  },
+  "user_config": {
+    "docker_path": {
+      "type": "string",
+      "title": "Path to the docker binary",
+      "description": "Leave empty to look in the usual places (/usr/local/bin, /opt/homebrew/bin, Rancher, Docker Desktop). Set it if your install is elsewhere — find it with: which docker",
+      "required": false,
+      "default": ""
+    },
+    "container_name": {
+      "type": "string",
+      "title": "Container name",
+      "description": "Only change this if you renamed the container in docker-compose.yml.",
+      "required": false,
+      "default": ""
+    }
+  },
+  "tools": [
+    {
+      "name": "describe_schema",
+      "description": "The data model: schemas, tables, columns with their types and comments, foreign keys and geometry columns."
+    },
+    {
+      "name": "list_datasets",
+      "description": "Which datasets are loaded, from which publisher, under which licence, which edition, when they were fetched, and how many rows landed."
+    },
+    {
+      "name": "search_address",
+      "description": "Fuzzy address search over the building register."
+    },
+    {
+      "name": "buildings_near",
+      "description": "Buildings within a radius of a point, nearest first."
+    },
+    {
+      "name": "features_in_bbox",
+      "description": "Everything from one layer inside a WGS84 bounding box."
+    },
+    {
+      "name": "buffer_intersect",
+      "description": "Buffers a point by a distance in metres and reports which features of a layer the buffer touches, with the overlap area and share for polygon layers."
+    },
+    {
+      "name": "locate_point",
+      "description": "Reverse geocoding by containment: given a coordinate, returns the municipality, district, canton and postcode perimeter it falls in, plus the nearest address."
+    },
+    {
+      "name": "aggregate_by_admin_unit",
+      "description": "Building and dwelling statistics grouped by municipality, district or canton: counts, dwellings, mean construction year, floor area, and density per square kilometre."
+    },
+    {
+      "name": "heating_mix",
+      "description": "Breakdown of heating energy sources: how many buildings in an area are heated with oil, gas, heat pumps, district heating and so on, with shares."
+    },
+    {
+      "name": "code_lists",
+      "description": "The GWR code lists behind every coded column: building status, category, class, construction period, energy sources, dwelling status and so on, trilingual."
+    },
+    {
+      "name": "spatial_sql",
+      "description": "Escape hatch for a query the other tools do not cover: one read-only SELECT (or WITH ."
+    }
+  ],
+  "tools_generated": false
+}

@@ -115,11 +115,42 @@ Or copy [`.mcp.json.example`](.mcp.json.example) into your project's
 }
 ```
 
-### Claude Desktop (the chat app)
+### Claude Desktop: drag and drop (easiest)
 
-The chat app reads a different file from Claude Code —
-`~/Library/Application Support/Claude/claude_desktop_config.json` — and
-`claude mcp add` does not touch it. Merge
+Two ready-made bundles in [`dist/`](dist). Open **Settings → Extensions** in
+Claude Desktop and drop the file on it:
+
+| bundle | server |
+|---|---|
+| [`dist/swiss-geo.mcpb`](dist/swiss-geo.mcpb) | the advanced one, 11 spatial tools |
+| [`dist/swiss-geo-simple.mcpb`](dist/swiss-geo-simple.mcpb) | the shell one, 4 tools |
+
+An `.mcpb` (MCP Bundle, formerly `.dxt`) is a zip holding a `manifest.json` and
+a launcher. These ones are thin: the server stays in its container and the
+launcher is a shell script that finds `docker`, checks the container is up and
+hands stdio over to it. So **the stack still has to be running** —
+`docker compose up -d` — and if it is not, the extension says so in as many
+words instead of failing silently.
+
+Each bundle has two optional settings, for when the defaults are wrong:
+**Path to the docker binary** (the launcher already looks in Docker Desktop,
+Homebrew, Rancher and `/usr/bin`) and **Container name**.
+
+Rebuild them after changing a server:
+
+```bash
+./mcpb/build.sh
+```
+
+With the stack up, that refreshes each manifest's tool list from the live
+server, validates it against the schema Claude Desktop enforces, and writes
+`dist/*.mcpb`.
+
+### Claude Desktop: by hand
+
+If you would rather not install an extension, the chat app also reads
+`~/Library/Application Support/Claude/claude_desktop_config.json` — a different
+file from Claude Code's, which `claude mcp add` does not touch. Merge
 [`.mcp.json.desktop.example`](.mcp.json.desktop.example) into it, keeping
 whatever is already there:
 
@@ -496,6 +527,13 @@ logviewer/
 pgadmin/
   servers.json          both roles, imported on first start
   entrypoint.sh         writes the pgpass, then hands over to the image
+mcpb/
+  build.sh              refresh manifests -> validate -> pack
+  make_manifests.py     reads the tool list off the running servers
+  pack.py               schema validation + zip, launcher kept executable
+  server/run.sh         the launcher the bundle ships
+dist/
+  *.mcpb                the drag-and-drop bundles
 docs/
   DATA_SOURCES.md       what is loaded, from where, under which licence
   DATA_MODEL.md         ERD and every mapping decision

@@ -65,7 +65,9 @@ def setup_logging() -> logging.Logger:
 
     formatter = JsonLineFormatter()
 
-    stream = logging.StreamHandler(sys.stdout)
+    # stdout belongs to the protocol when the transport is stdio.
+    console = sys.stderr if os.environ.get("MCP_TRANSPORT") == "stdio" else sys.stdout
+    stream = logging.StreamHandler(console)
     stream.setFormatter(formatter)
     logger.addHandler(stream)
 
