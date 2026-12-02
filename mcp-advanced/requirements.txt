@@ -1,0 +1,10 @@
+# Official MCP Python SDK. 2.x renamed FastMCP to MCPServer; pinned because
+# that rename was a breaking change and code written for 1.x does not run here.
+mcp==2.3.0
+# psycopg 3 with the binary build (no system libpq needed) and the pool extra.
+psycopg[binary,pool]==3.3.9
+# Transitive, pinned so the image is reproducible.
+uvicorn==0.55.0
+starlette==1.10.0
+pydantic==2.14.4
+anyio==4.16.0
