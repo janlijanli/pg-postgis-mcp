@@ -6,31 +6,39 @@ script, one built on the official MCP Python SDK with genuine spatial tooling.
 Both are reachable on `localhost`, both log every request and response.
 
 ```
-                    ┌──────────────────────────────────────────┐
-                    │  MCP client (Claude Code, Inspector, …)   │
-                    └───────────┬──────────────────┬───────────┘
-                 streamable HTTP│                  │streamable HTTP
-                localhost:8808  │                  │ localhost:8809
-            ┌───────────────────▼──────┐   ┌───────▼────────────────────┐
-            │ mcp-advanced             │   │ mcp-simple                 │
-            │ python + mcp SDK 2.3     │   │ mcp_simple.sh + jq + psql  │
-            │ 11 tools, psycopg3 pool  │   │ 4 tools, one psql per call │
-            │ JSON-line audit log ─────┼───┼─▶ JSON-line audit log      │
-            └───────────────┬──────────┘ │ └───────┬────────────────────┘
-                            │     ┌──────▼───────────────────────────┐
-                            │     │ logviewer  localhost:8810        │
-                            │     │ both logs as a chat, read-only   │
-                            │     └──────────────────────────────────┘
-                   geo_reader│ (read-only)         │geo_reader
-                             └──────────┬──────────┘
-                              ┌─────────▼──────────┐    ┌──────────────────┐
-                              │ db  PostGIS 3.6    │◀───│ loader           │
-                              │ PostgreSQL 17      │    │ GDAL/ogr2ogr +   │
-                              │ localhost:54329    │    │ psql COPY        │
-                              │ code au pa gwr api │    │ (runs once)      │
-                              └────────────────────┘    └────────┬─────────┘
-                                                                 │ cached in a volume
-                                                   BFS GWR · swisstopo boundaries · PLZ
+             ┌───────────────────────────────────────────────┐
+             │     MCP client  (Claude Code, Inspector, …)    │
+             └──────────┬─────────────────────────┬──────────┘
+            streamable  │                         │  streamable
+            HTTP :8808  │                         │  HTTP :8809
+      ┌─────────────────▼────────┐   ┌────────────▼───────────────┐
+      │ mcp-advanced             │   │ mcp-simple                 │
+      │ python + mcp SDK 2.3     │   │ mcp_simple.sh + jq + psql  │
+      │ 11 tools, psycopg3 pool  │   │ 4 tools, one psql per call │
+      └────────┬─────────┬───────┘   └──────┬──────────┬──────────┘
+               │         │ JSON-line log    │ log      │
+               │         └──────────┐ ┌─────┘          │
+     geo_reader│                 ┌──▼─▼──────────────┐ │geo_reader
+     read-only │                 │  mcplogs volume   │ │read-only
+               │                 └─────────┬─────────┘ │
+               │                 ┌─────────▼─────────┐ │
+               │                 │ logviewer   :8810 │ │
+               │                 │ both logs, as a   │ │
+               │                 │ chat  (read-only) │ │
+               │                 └───────────────────┘ │
+               └─────────────┐             ┌───────────┘
+                           ┌─▼─────────────▼─┐      ┌───────────────────┐
+                           │ db              │◀─────│ loader            │
+                           │ PostGIS 3.6     │      │ GDAL/ogr2ogr      │
+                           │ PostgreSQL 17   │      │ + psql COPY       │
+                           │          :54329 │      │ (runs once, exits)│
+                           └────────▲────────┘      └─────────┬─────────┘
+                                    │                         │ cached in
+                           ┌────────┴────────┐                │ a volume
+                           │ pgadmin   :8811 │     BFS GWR · swisstopo
+                           │ both roles      │     boundaries · PLZ
+                           │ preconfigured   │
+                           └─────────────────┘
 ```
 
 ## Quick start
@@ -208,6 +216,10 @@ response size as the receipt under each reply.
 
 ![the log viewer](docs/logviewer.png)
 
+- Both halves are shown in full: the arguments the client sent, and **the JSON
+  the server answered with** — including the `initialize` handshake, where you
+  can see the protocol version the two agreed on and the instructions the
+  server advertises.
 - The segmented control at the top switches between the **advanced** and
   **simple** servers.
 - **keep-alives** reveals the health-check pings and protocol notifications,
@@ -217,10 +229,40 @@ response size as the receipt under each reply.
   windows.
 
 It is standard-library Python with no dependencies, mounts the log volume
-**read-only**, never connects to the database and holds no credentials. It
-shows what the servers logged and nothing more — in particular the logs record
-the *shape* of a response (rows, bytes, duration), never the rows themselves, so
-a 10 000-row answer does not end up in the viewer or on disk.
+**read-only**, never connects to the database and holds no credentials.
+
+Response payloads are capped at `MCP_LOG_BODY_MAX_CHARS` (16 000 by default) and
+anything larger is stored truncated, with its real size noted — a 500-row
+GeoJSON answer would otherwise put a megabyte in the log on every call. Set
+`MCP_LOG_BODIES=0` to record only the shape of a response (rows, bytes,
+duration) and never the content.
+
+## Browse the database: <http://localhost:8811>
+
+pgAdmin, already set up. No login, no master password, and both database roles
+are configured as servers with their passwords supplied from a pgpass written at
+start-up — so it opens straight onto the schema tree.
+
+**→ <http://localhost:8811>**
+
+![pgAdmin showing the gwr schema](docs/pgadmin.png)
+
+Two connections under the **pg-postgis-mcp** group:
+
+| server | role | use it for |
+|---|---|---|
+| geodata (read-only, as the MCP servers see it) | `geo_reader` | exactly what a language model can reach — start here |
+| geodata (owner, can see stage) | `geo_owner` | the `stage` schema, and re-running a transform by hand |
+
+The read-only connection is the interesting one: it is the same role the MCP
+servers use, so if a table is missing there, it is missing for the model too.
+
+pgAdmin is the heaviest part of the stack (~160 MB, and the slowest to start).
+To leave it out:
+
+```bash
+docker compose up --scale pgadmin=0
+```
 
 ## Logging
 
@@ -306,8 +348,8 @@ Connect directly:
 psql "postgresql://geo_reader@localhost:54329/geodata"
 ```
 
-Host ports are 54329 / 8808 / 8809 / 8810, chosen to stay out of the way of the
-usual 5432/5433 and 5173/5174, and all four listen on `127.0.0.1` only. To reach the
+Host ports are 54329 / 8808 / 8809 / 8810 / 8811, chosen to stay out of the way
+of the usual 5432/5433 and 5173/5174, and all five listen on `127.0.0.1` only. To reach the
 MCP servers from another machine — a Pi on the LAN, say — set
 `BIND_ADDRESS=0.0.0.0` in `.env`, and at that point set real passwords and add
 the hostname to `MCP_ADVANCED_ALLOWED_HOSTS` / `MCP_SIMPLE_ALLOWED_HOSTS`.
@@ -412,6 +454,9 @@ mcp-advanced/
 logviewer/
   app.py                stdlib HTTP server, tails the logs by byte offset
   static/index.html     the chat UI, one file, no build step
+pgadmin/
+  servers.json          both roles, imported on first start
+  entrypoint.sh         writes the pgpass, then hands over to the image
 docs/
   DATA_SOURCES.md       what is loaded, from where, under which licence
   DATA_MODEL.md         ERD and every mapping decision
@@ -500,9 +545,21 @@ the log volume was created. Call a tool, or tick **keep-alives**: the advanced
 server's health check pings every 15 s, so there is always something to see
 there. The simple server only logs once a client connects to it.
 
+**pgAdmin asks for a password, or the servers are missing** — `servers.json` is
+imported only on a first run, and the pgpass is written into the same volume. If
+you changed either, the config database has to go:
+
+```bash
+docker compose rm -sf pgadmin && docker volume rm pg-postgis-mcp_pgadmindata && docker compose up -d pgadmin
+```
+
+**pgAdmin restarts in a loop complaining about the e-mail address** — it rejects
+reserved domains such as `.local` and `.test`. Use a normal-looking one in
+`PGADMIN_EMAIL`; it is never sent anything.
+
 **Port already in use** — change `DB_HOST_PORT`, `MCP_ADVANCED_PORT`,
-`MCP_SIMPLE_PORT` or `LOGVIEWER_PORT` in `.env`, and update the allowed hosts to
-match.
+`MCP_SIMPLE_PORT`, `LOGVIEWER_PORT` or `PGADMIN_PORT` in `.env`, and update the
+allowed hosts to match.
 
 ## Licence
 

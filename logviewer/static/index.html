@@ -62,16 +62,26 @@
   .msg { display: flex; margin-top: 10px; }
   .msg.out { justify-content: flex-end; }
   .msg.in  { justify-content: flex-start; }
+  /* The column owns the width cap; the bubble sizes to its own content inside
+     it. Without this the flex item shrank to the wrapped width and a nowrap
+     heading like "tools/list" overflowed and was clipped. */
+  .col { display: flex; flex-direction: column; max-width: 78%; min-width: 0; }
+  .out .col { align-items: flex-end; }
+  .in  .col { align-items: flex-start; }
   .bubble {
-    position: relative; max-width: 78%; padding: 9px 14px; border-radius: 19px;
+    position: relative; max-width: 100%; width: fit-content;
+    padding: 9px 14px; border-radius: 19px;
     /* break-word, not anywhere: "anywhere" shrinks the box's intrinsic width
        and splits names like building_by_egid even when they would have fit. */
     overflow-wrap: break-word;
   }
   .out .bubble { background: var(--out); color: var(--out-txt); border-bottom-right-radius: 5px; }
+  .col > .meta { align-self: stretch; }
   .in  .bubble { background: var(--in);  color: var(--in-txt);  border-bottom-left-radius: 5px; }
-  .tool { font-weight: 600; font-size: 14px; }
-  .tool .method { font-weight: 400; opacity: .72; font-size: 12px; }
+  /* nowrap so "tools/list" is not broken at the slash into a two-line sliver;
+     the method is its own span, so the line can still break between them. */
+  .tool { font-weight: 600; font-size: 14px; white-space: nowrap; }
+  .method { font-weight: 400; opacity: .72; font-size: 12px; white-space: nowrap; }
   pre {
     margin: 7px 0 0; padding: 8px 10px; border-radius: 11px; background: var(--code);
     font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -90,6 +100,7 @@
   .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--code); }
   .bad { color: var(--err); font-weight: 600; }
   .errtxt { margin-top: 6px; font-size: 12.5px; }
+  .trunc { font-size: 11px; opacity: .7; margin-top: 4px; font-style: italic; }
   .in .errtxt { color: var(--err); }
 
   .empty { text-align: center; color: var(--muted); margin: 64px auto; max-width: 440px; font-size: 14px; }
@@ -124,9 +135,20 @@
 // server's answers are grey on the left. Both servers write the same JSON
 // lines, so one renderer handles the pair -- only the event names differ.
 const OUT_EVENTS = new Set(["request", "tool_call_start"]);
-const IN_EVENTS  = new Set(["response", "tool_call_end"]);
+// The shell server records the handshake and the tool catalogue as one line
+// each, carrying what it answered -- so they belong on the server's side of
+// the thread, not in the middle as housekeeping.
+const IN_EVENTS  = new Set(["response", "tool_call_end", "initialize", "tools_list"]);
 
-const state = { server: "advanced", pos: 0, events: [], seen: new Set(), timer: null };
+// `cursor` is how far into `events` the thread has been rendered. New events
+// are appended rather than the thread being rebuilt, so a <pre> you expanded
+// stays expanded and the scroll position is not yanked on every poll.
+// `expanded` keys off each event's own id, so even a full rebuild (filter
+// change, server switch) restores what was open.
+const state = {
+  server: "advanced", pos: 0, events: [], seen: new Set(),
+  cursor: 0, day: null, nextId: 1, expanded: new Set(), timer: null,
+};
 
 const el = {
   seg: document.getElementById("seg"),
@@ -156,6 +178,8 @@ function dayOf(ts) {
 /** A keep-alive or protocol housekeeping message, hidden unless asked for. */
 function isNoise(e) {
   const m = e.method || "";
+  // The handshake (initialize) is deliberately NOT noise: seeing what the
+  // client and server agreed on is half the point of this page.
   if (m === "ping" || m === "notifications/initialized") return true;
   if (e.event === "notification") return true;
   if (e.event === "ignored") return true;
@@ -168,21 +192,39 @@ function side(e) {
   return "sys";
 }
 
-function jsonBlock(value, cls) {
-  const text = esc(JSON.stringify(value, null, 2));
+function block(text, key) {
   const long = text.split("\n").length > 4 || text.length > 260;
-  const pre = `<pre class="${cls}${long ? " clip" : ""}">${text}</pre>`;
-  return long ? pre + `<button class="more" type="button">show all</button>` : pre;
+  if (!long) return `<pre>${esc(text)}</pre>`;
+  const open = state.expanded.has(key);
+  return `<pre class="${open ? "" : "clip"}">${esc(text)}</pre>` +
+         `<button class="more" type="button" data-key="${esc(key)}">` +
+         `${open ? "show less" : "show all"}</button>`;
+}
+
+function jsonBlock(value, key) {
+  return block(JSON.stringify(value, null, 2), key);
+}
+
+/** The payload the server sent back, whole or truncated. */
+function bodyBlock(e) {
+  const key = `${e.__id}:body`;
+  if (e.body !== undefined) return jsonBlock(e.body, key);
+  if (e.body_preview !== undefined) {
+    const note = `<div class="trunc">truncated — ${Number(e.body_chars || 0).toLocaleString()} characters in full</div>`;
+    return block(e.body_preview, key) + note;
+  }
+  if (e.body_error) return `<div class="trunc">${esc(e.body_error)}</div>`;
+  return "";
 }
 
 function renderOut(e) {
   const tool = e.tool || null;
   const head = tool
-    ? `<span class="tool">${esc(tool)}<span class="method"> · ${esc(e.method || "tools/call")}</span></span>`
-    : `<span class="tool method" style="font-weight:600">${esc(e.method || e.event)}</span>`;
+    ? `<span class="tool">${esc(tool)}</span> <span class="method">${esc(e.method || "tools/call")}</span>`
+    : `<span class="tool">${esc(e.method || e.event)}</span>`;
   const args = e.arguments !== undefined ? e.arguments : e.params;
-  const body = args && Object.keys(args).length ? jsonBlock(args, "") : "";
-  return `<div class="msg out"><div><div class="bubble">${head}${body}</div>` +
+  const body = args && Object.keys(args).length ? jsonBlock(args, `${e.__id}:args`) : "";
+  return `<div class="msg out"><div class="col"><div class="bubble">${head}${body}</div>` +
          `<div class="meta">${hhmm(e.ts)}${e.request_id != null ? " · #" + esc(e.request_id) : ""}</div></div></div>`;
 }
 
@@ -207,7 +249,8 @@ function renderIn(e) {
   const err = (e.error || e.error_type)
     ? `<div class="errtxt">${esc(e.error_type ? e.error_type + ": " : "")}${esc(e.error || "")}</div>`
     : "";
-  return `<div class="msg in"><div><div class="bubble">${head} ${status}${err}</div>` +
+  const client = e.client ? ` <span class="method">for ${esc(e.client)}</span>` : "";
+  return `<div class="msg in"><div class="col"><div class="bubble">${head}${client} ${status}${err}${bodyBlock(e)}</div>` +
          `<div class="meta"><span class="receipt">${esc(hhmm(e.ts))}` +
          (bits.length ? ` · ${esc(bits.join(" · "))}` : "") + `</span></div></div></div>`;
 }
@@ -223,38 +266,58 @@ function renderSys(e) {
   return `<div class="sys"><strong>${esc(e.event)}</strong>${extra} · ${esc(hhmm(e.ts))}</div>`;
 }
 
+function eventHtml(e) {
+  let html = "";
+  const d = dayOf(e.ts);
+  if (d && d !== state.day) { html += `<div class="sep">${esc(d)}</div>`; state.day = d; }
+  const s = side(e);
+  return html + (s === "out" ? renderOut(e) : s === "in" ? renderIn(e) : renderSys(e));
+}
+
+/** Append everything not yet on screen. Existing nodes are never touched. */
 function draw() {
-  const visible = state.events.filter((e) => el.noise.checked || !isNoise(e));
-  if (!visible.length) {
-    el.thread.innerHTML = "";
-    el.empty.hidden = false;
+  let html = "";
+  for (; state.cursor < state.events.length; state.cursor++) {
+    const e = state.events[state.cursor];
+    if (!el.noise.checked && isNoise(e)) continue;
+    html += eventHtml(e);
+  }
+
+  const atBottom = el.main.scrollHeight - el.main.scrollTop - el.main.clientHeight < 80;
+  if (html) el.thread.insertAdjacentHTML("beforeend", html);
+
+  const anyShown = el.thread.children.length > 0;
+  el.empty.hidden = anyShown;
+  if (!anyShown) {
     el.empty.innerHTML = state.events.length
       ? `Nothing but keep-alives so far. Tick <strong>keep-alives</strong> to see them, or call a tool.`
       : `No traffic yet on the <strong>${esc(state.server)}</strong> server.<br><br>` +
         `Attach a client and call a tool, or try<br><code>claude mcp add --transport http swiss-geo http://localhost:8808/mcp</code>`;
-    return;
   }
-  el.empty.hidden = true;
 
-  let html = "", day = null;
-  for (const e of visible) {
-    const d = dayOf(e.ts);
-    if (d && d !== day) { html += `<div class="sep">${esc(d)}</div>`; day = d; }
-    const s = side(e);
-    html += s === "out" ? renderOut(e) : s === "in" ? renderIn(e) : renderSys(e);
-  }
-  el.thread.innerHTML = html;
+  if (html && el.follow.checked && atBottom) el.main.scrollTop = el.main.scrollHeight;
+}
 
-  el.thread.querySelectorAll(".more").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const pre = btn.previousElementSibling;
-      const clipped = pre.classList.toggle("clip");
-      btn.textContent = clipped ? "show all" : "show less";
-    });
-  });
-
+/** Rebuild from scratch — only on an explicit user action, never on a poll. */
+function redraw() {
+  el.thread.innerHTML = "";
+  state.cursor = 0;
+  state.day = null;
+  draw();
   if (el.follow.checked) el.main.scrollTop = el.main.scrollHeight;
 }
+
+// One delegated listener on the thread, so appended bubbles work without
+// rebinding anything.
+el.thread.addEventListener("click", (ev) => {
+  const btn = ev.target.closest(".more");
+  if (!btn) return;
+  const pre = btn.previousElementSibling;
+  const clipped = pre.classList.toggle("clip");
+  btn.textContent = clipped ? "show all" : "show less";
+  const key = btn.dataset.key;
+  if (key) { clipped ? state.expanded.delete(key) : state.expanded.add(key); }
+});
 
 function setLive(cls, text) {
   el.dot.className = "dot" + (cls ? " " + cls : "");
@@ -266,19 +329,25 @@ async function poll() {
     const r = await fetch(`/api/log?server=${encodeURIComponent(state.server)}&pos=${state.pos}`);
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
-    if (data.reset) { state.events = []; state.seen.clear(); }
+    let rebuild = false;
+    if (data.reset) {
+      state.events = []; state.seen.clear(); state.expanded.clear();
+      rebuild = true;
+    }
     state.pos = data.pos;
     for (const e of data.events) {
       // The same line can arrive twice after a reset; key on what identifies it.
       const key = [e.ts, e.event, e.call_id || "", e.tool || "", e.method || ""].join("|");
       if (state.seen.has(key)) continue;
       state.seen.add(key);
+      e.__id = state.nextId++;
       state.events.push(e);
     }
     if (state.events.length > 1200) {
       state.events = state.events.slice(-800);
+      rebuild = true;  // indices moved, so the thread has to be rebuilt once
     }
-    draw();
+    rebuild ? redraw() : draw();
     setLive("", data.missing ? "no log file yet" : `live · ${state.events.length} events`);
     el.foot.textContent = data.missing
       ? `${state.server}: no log file yet — the server writes one on its first request.`
@@ -295,9 +364,10 @@ function selectServer(key) {
   state.pos = 0;
   state.events = [];
   state.seen.clear();
+  state.expanded.clear();
   el.seg.querySelectorAll("button").forEach((b) =>
     b.setAttribute("aria-pressed", String(b.dataset.key === key)));
-  draw();
+  redraw();
   poll();
 }
 
@@ -309,7 +379,10 @@ async function boot() {
     `<button type="button" data-key="${esc(s.key)}" aria-pressed="false">${esc(s.label)}</button>`).join("");
   el.seg.querySelectorAll("button").forEach((b) =>
     b.addEventListener("click", () => selectServer(b.dataset.key)));
-  [el.noise, el.follow].forEach((c) => c.addEventListener("change", draw));
+  el.noise.addEventListener("change", redraw);
+  el.follow.addEventListener("change", () => {
+    if (el.follow.checked) el.main.scrollTop = el.main.scrollHeight;
+  });
   selectServer(servers.find((s) => s.present && s.bytes > 0)?.key || "advanced");
   state.timer = setInterval(poll, 1500);
 }

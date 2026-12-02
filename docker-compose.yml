@@ -10,8 +10,8 @@
 #
 # Host ports are deliberately unusual to stay out of the way of other local
 # stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP),
-# 8810 (the log viewer, http://localhost:8810). All four bind 127.0.0.1 only,
-# so nothing here is reachable from the network until you set BIND_ADDRESS.
+# 8810 (the log viewer) and 8811 (pgAdmin). All five bind 127.0.0.1 only, so
+# nothing here is reachable from the network until you set BIND_ADDRESS.
 #
 # The passwords below are COMMITTED, KNOWN, PLAYGROUND VALUES. That is the
 # trade for "git clone && docker compose up": this is a local playground whose
@@ -214,7 +214,45 @@ services:
       retries: 3
       start_period: 10s
 
+  # --------------------------------------------------------------- pgAdmin
+  # Preconfigured: both roles are already defined as servers and their
+  # passwords are written into a pgpass at start-up, so it opens straight onto
+  # the schema tree with nothing to fill in.
+  #
+  # This is the heavy one (~160 MB, and the slowest to start). It is in the
+  # default set because browsing the tables is half of what a playground is
+  # for; to leave it out: docker compose up --scale pgadmin=0
+  pgadmin:
+    image: dpage/pgadmin4:9.19.0
+    container_name: pgmcp-pgadmin
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Desktop mode: no login screen and no master password, because this is
+      # a local playground on the loopback interface. The e-mail and password
+      # are still required by the image even though it will not ask for them.
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@pgmcp.dev}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-pgmcp-pgadmin-dev}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+      PGADMIN_DISABLE_POSTFIX: "True"
+      # Read by pgadmin/entrypoint.sh to build the pgpass file.
+      GEO_READER_PASSWORD: ${GEO_READER_PASSWORD:-pgmcp-reader-dev}
+      GEO_OWNER_PASSWORD: ${GEO_OWNER_PASSWORD:-pgmcp-owner-dev}
+    user: "5050:0"
+    entrypoint: ["/srv/entrypoint.sh"]
+    volumes:
+      - pgadmindata:/var/lib/pgadmin
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+      - ./pgadmin/entrypoint.sh:/srv/entrypoint.sh:ro
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PGADMIN_PORT:-8811}:80"
+    restart: unless-stopped
+
 volumes:
   pgdata:
   geocache:
   mcplogs:
+  pgadmindata:

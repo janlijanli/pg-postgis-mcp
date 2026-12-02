@@ -27,6 +27,12 @@ from typing import Any
 
 MAX_LOGGED_VALUE = 2000  # characters; keeps one huge argument out of the log
 
+# Whether to record the response payload itself, not just its shape. On by
+# default so the log viewer can show both halves of a conversation; set
+# MCP_LOG_BODIES=0 if the log file size matters more than seeing the answers.
+LOG_BODIES = os.environ.get("MCP_LOG_BODIES", "1") == "1"
+BODY_MAX_CHARS = int(os.environ.get("MCP_LOG_BODY_MAX_CHARS", 16384))
+
 
 class JsonLineFormatter(logging.Formatter):
     """Renders a record as one JSON object per line."""
@@ -103,6 +109,59 @@ def _payload_shape(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(geojson, dict) and isinstance(geojson.get("features"), list):
         out["features"] = len(geojson["features"])
     return out
+
+
+def _body(payload: Any) -> dict[str, Any]:
+    """The response payload, whole if it is small and truncated if it is not.
+
+    A tool that returns 500 rows of GeoJSON would otherwise put a megabyte in
+    the log on every call, so anything over BODY_MAX_CHARS is kept as a
+    truncated string with its real size alongside.
+    """
+    if not LOG_BODIES or payload is None:
+        return {}
+    try:
+        text = json.dumps(payload, default=str, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return {"body_error": "payload is not JSON-serialisable"}
+    if len(text) <= BODY_MAX_CHARS:
+        return {"body": payload}
+    return {
+        "body_preview": text[:BODY_MAX_CHARS],
+        "body_truncated": True,
+        "body_chars": len(text),
+    }
+
+
+def _response_payload(result: Any) -> Any:
+    """What the client actually receives, dug out of the wrapped result.
+
+    For a tool call that is the tool's own JSON (structuredContent, or the text
+    part when a tool returned plain text). For initialize, tools/list and the
+    rest it is the result object itself -- which is what makes the handshake
+    readable in the viewer.
+    """
+    # initialize and some other methods answer with a pydantic model rather
+    # than a plain dict, which is why the handshake used to log as null.
+    if not isinstance(result, dict) and hasattr(result, "model_dump"):
+        try:
+            result = result.model_dump(mode="json", exclude_none=True)
+        except Exception:  # noqa: BLE001 - logging must never break a response
+            return None
+
+    if isinstance(result, dict):
+        if "structuredContent" in result:
+            return result["structuredContent"]
+        content = result.get("content")
+        if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict):
+            text = content[0].get("text")
+            if isinstance(text, str):
+                try:
+                    return json.loads(text)
+                except (TypeError, ValueError):
+                    return text
+        return result
+    return None
 
 
 def _result_shape(result: Any) -> dict[str, Any]:
@@ -209,6 +268,7 @@ class LoggingMiddleware:
                     "status": "ok",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                     **_result_shape(result),
+                    **_body(_response_payload(result)),
                 }
             },
         )

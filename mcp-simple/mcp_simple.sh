@@ -32,6 +32,10 @@ SUPPORTED_PROTOCOLS="2026-07-28 2025-11-25 2025-06-18 2025-03-26"
 
 MCP_LOG_FILE="${MCP_LOG_FILE:-/var/log/mcp/simple.jsonl}"
 MAX_ROWS="${MCP_MAX_ROWS:-200}"
+# Record the answer we send, not just its shape. Set MCP_LOG_BODIES=0 to keep
+# the log small; MCP_LOG_BODY_MAX_CHARS bounds a single payload.
+LOG_BODIES="${MCP_LOG_BODIES:-1}"
+BODY_MAX="${MCP_LOG_BODY_MAX_CHARS:-16384}"
 
 export PGHOST="${PGHOST:-db}"
 export PGPORT="${PGPORT:-5432}"
@@ -81,6 +85,24 @@ timestamp() {
 
 # busybox date has no %N, so fall back to whole seconds rather than emitting
 # a literal "%3N" into the log.
+# A JSON object carrying the response payload, truncated when it is large --
+# merged into a log event by merge_fields below.
+body_fields() {   # body_fields <json>
+    [ "$LOG_BODIES" = "1" ] || { printf '{}'; return 0; }
+    _b="$1"
+    [ -n "$_b" ] || { printf '{}'; return 0; }
+    if [ "${#_b}" -le "$BODY_MAX" ]; then
+        jq -cn --argjson b "$_b" '{body:$b}' 2>/dev/null || printf '{}'
+    else
+        jq -cn --arg p "$(printf '%s' "$_b" | cut -c1-"$BODY_MAX")" \
+               --argjson n "${#_b}" \
+               '{body_preview:$p, body_truncated:true, body_chars:$n}' 2>/dev/null || printf '{}'
+    fi
+}
+
+# Shallow-merge JSON objects, so an event can be assembled from pieces.
+merge_fields() { printf '%s\n' "$@" | jq -cs 'add'; }
+
 now_ms() {
     _t="$(date +%s%3N 2>/dev/null)"
     case "$_t" in
@@ -302,14 +324,17 @@ while IFS= read -r line; do
         for p in $SUPPORTED_PROTOCOLS; do
             [ "$p" = "$client_proto" ] && proto="$client_proto" && break
         done
-        log_event initialize "$(jq -cn --arg c "$client_proto" --arg n "$proto" \
-            --arg cn "$(printf '%s' "$line" | jq -r '.params.clientInfo.name // ""')" \
-            '{client_protocol:$c, negotiated:$n, client:$cn}')"
-        respond_result "$id_json" "$(jq -cn --arg p "$proto" --arg n "$SERVER_NAME" --arg v "$SERVER_VERSION" \
+        init_result="$(jq -cn --arg p "$proto" --arg n "$SERVER_NAME" --arg v "$SERVER_VERSION" \
             '{protocolVersion:$p,
               capabilities:{tools:{listChanged:false}},
               serverInfo:{name:$n, title:"PostGIS playground (simple shell server)", version:$v},
               instructions:"Swiss building register (GWR) and administrative boundaries in PostGIS. Call db_info first to see which cantons are loaded and how current the data is. This is the deliberately primitive server of the pair; the advanced server has the spatial tools."}')"
+        log_event initialize "$(merge_fields "$(jq -cn --arg c "$client_proto" --arg n "$proto" \
+            --arg cn "$(printf '%s' "$line" | jq -r '.params.clientInfo.name // ""')" \
+            --argjson id "$id_json" \
+            '{client_protocol:$c, negotiated:$n, client:$cn, request_id:$id}')" \
+            "$(body_fields "$init_result")")"
+        respond_result "$id_json" "$init_result"
         ;;
     notifications/initialized|notifications/cancelled|notifications/*)
         log_event notification "$(jq -cn --arg m "$method" '{method:$m}')"
@@ -318,8 +343,12 @@ while IFS= read -r line; do
         respond_result "$id_json" '{}'
         ;;
     tools/list)
-        log_event tools_list "$(jq -cn --argjson n "$(printf '%s' "$TOOLS_JSON" | jq 'length')" '{tools:$n}')"
-        respond_result "$id_json" "$(jq -cn --argjson tools "$TOOLS_JSON" '{tools:$tools}')"
+        tools_result="$(jq -cn --argjson tools "$TOOLS_JSON" '{tools:$tools}')"
+        log_event tools_list "$(merge_fields \
+            "$(jq -cn --argjson n "$(printf '%s' "$TOOLS_JSON" | jq 'length')" --argjson id "$id_json" \
+               '{tools:$n, request_id:$id}')" \
+            "$(body_fields "$tools_result")")"
+        respond_result "$id_json" "$tools_result"
         ;;
     tools/call)
         tool="$(printf '%s' "$line" | jq -r '.params.name // empty')"
@@ -357,11 +386,14 @@ while IFS= read -r line; do
                 respond_tool_error "$id_json" "Database error: $err"
             else
                 rows="$(printf '%s' "$out" | jq 'length')"
-                log_event tool_call_end "$(jq -cn --arg t "$tool" --argjson d "$dur" --argjson r "$rows" \
-                    --arg cid "$call_id" --argjson id "$id_json" \
-                    '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"ok", rows:$r}')"
-                respond_tool "$id_json" "$(jq -cn --argjson rows "$out" --argjson n "$rows" \
+                payload="$(jq -cn --argjson rows "$out" --argjson n "$rows" \
                     '{rows:$rows, row_count:$n}')"
+                log_event tool_call_end "$(merge_fields \
+                    "$(jq -cn --arg t "$tool" --argjson d "$dur" --argjson r "$rows" \
+                       --arg cid "$call_id" --argjson id "$id_json" \
+                       '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"ok", rows:$r}')" \
+                    "$(body_fields "$payload")")"
+                respond_tool "$id_json" "$payload"
             fi
             ;;
         esac
