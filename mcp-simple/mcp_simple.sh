@@ -51,13 +51,32 @@ log_event() {
     _ev="$1"
     _extra="${2:-}"
     [ -n "$_extra" ] || _extra='{}'
-    _line="$(jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S)Z" \
+    _line="$(jq -cn --arg ts "$(timestamp)" \
                     --arg server "$SERVER_NAME" \
                     --arg event "$_ev" \
                     --argjson extra "$_extra" \
                     '{ts:$ts, server:$server, event:$event} + $extra')"
     printf '%s\n' "$_line" >&2
     printf '%s\n' "$_line" >> "$MCP_LOG_FILE" 2>/dev/null || true
+}
+
+# A per-call identifier, so a start and its end can be paired in the log even
+# when calls interleave, and so two identical calls are distinguishable.
+#
+# Incremented inline rather than in a helper function on purpose: a function
+# called as "$(next_id)" runs in a subshell, so the increment would be lost and
+# every call would get the same id. (It did, until it didn't.)
+CALL_SEQ=0
+
+# Millisecond timestamps, so events within the same second stay ordered and the
+# log viewer can tell two calls apart. coreutils is installed in the image for
+# the %N that busybox date lacks; the fallback keeps the format valid either way.
+timestamp() {
+    _ts="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null)"
+    case "$_ts" in
+        *N*|'') date -u +%Y-%m-%dT%H:%M:%S.000Z ;;
+        *)      printf '%s' "$_ts" ;;
+    esac
 }
 
 # busybox date has no %N, so fall back to whole seconds rather than emitting
@@ -305,8 +324,11 @@ while IFS= read -r line; do
     tools/call)
         tool="$(printf '%s' "$line" | jq -r '.params.name // empty')"
         args="$(printf '%s' "$line" | jq -c '.params.arguments // {}')"
+        CALL_SEQ=$((CALL_SEQ + 1))
+        call_id="$$-${t0}-${CALL_SEQ}"
         log_event tool_call_start "$(jq -cn --arg t "$tool" --argjson a "$args" --argjson id "$id_json" \
-            '{tool:$t, arguments:$a, request_id:$id}')"
+            --arg cid "$call_id" \
+            '{call_id:$cid, tool:$t, arguments:$a, request_id:$id}')"
 
         out="$(call_tool "$tool" "$args")"; rc=$?
         dur=$(( $(now_ms) - t0 ))
@@ -314,13 +336,15 @@ while IFS= read -r line; do
         case "$out" in
         __NOTOOL__*)
             log_event tool_call_end "$(jq -cn --arg t "$tool" --argjson d "$dur" \
-                '{tool:$t, duration_ms:$d, status:"unknown_tool"}')"
+                --arg cid "$call_id" --argjson id "$id_json" \
+                '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"unknown_tool"}')"
             respond_error "$id_json" -32602 "Unknown tool: $tool"
             ;;
         __BADARG__*)
             msg="${out#__BADARG__}"
             log_event tool_call_end "$(jq -cn --arg t "$tool" --argjson d "$dur" --arg e "$msg" \
-                '{tool:$t, duration_ms:$d, status:"invalid_arguments", error:$e}')"
+                --arg cid "$call_id" --argjson id "$id_json" \
+                '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"invalid_arguments", error:$e}')"
             respond_tool_error "$id_json" "Invalid arguments: $msg"
             ;;
         *)
@@ -328,12 +352,14 @@ while IFS= read -r line; do
                 err="$(head -c 500 /tmp/mcp_sql_err 2>/dev/null)"
                 [ -n "$err" ] || err="psql produced no parsable output (exit $rc)"
                 log_event tool_call_end "$(jq -cn --arg t "$tool" --argjson d "$dur" --arg e "$err" \
-                    '{tool:$t, duration_ms:$d, status:"error", error:$e}')"
+                    --arg cid "$call_id" --argjson id "$id_json" \
+                    '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"error", error:$e}')"
                 respond_tool_error "$id_json" "Database error: $err"
             else
                 rows="$(printf '%s' "$out" | jq 'length')"
                 log_event tool_call_end "$(jq -cn --arg t "$tool" --argjson d "$dur" --argjson r "$rows" \
-                    '{tool:$t, duration_ms:$d, status:"ok", rows:$r}')"
+                    --arg cid "$call_id" --argjson id "$id_json" \
+                    '{call_id:$cid, tool:$t, request_id:$id, duration_ms:$d, status:"ok", rows:$r}')"
                 respond_tool "$id_json" "$(jq -cn --argjson rows "$out" --argjson n "$rows" \
                     '{rows:$rows, row_count:$n}')"
             fi

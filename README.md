@@ -15,8 +15,12 @@ Both are reachable on `localhost`, both log every request and response.
             │ mcp-advanced             │   │ mcp-simple                 │
             │ python + mcp SDK 2.3     │   │ mcp_simple.sh + jq + psql  │
             │ 11 tools, psycopg3 pool  │   │ 4 tools, one psql per call │
-            │ JSON-line audit log      │   │ JSON-line audit log        │
-            └───────────────┬──────────┘   └───────┬────────────────────┘
+            │ JSON-line audit log ─────┼───┼─▶ JSON-line audit log      │
+            └───────────────┬──────────┘ │ └───────┬────────────────────┘
+                            │     ┌──────▼───────────────────────────┐
+                            │     │ logviewer  localhost:8810        │
+                            │     │ both logs as a chat, read-only   │
+                            │     └──────────────────────────────────┘
                    geo_reader│ (read-only)         │geo_reader
                              └──────────┬──────────┘
                               ┌─────────▼──────────┐    ┌──────────────────┐
@@ -192,11 +196,37 @@ Two things in it are worth knowing if you copy the pattern:
   reaching for string concatenation instead, which is how shell MCP servers grow
   SQL injection.
 
+## Watch the traffic: <http://localhost:8810>
+
+The quickest way to see what a model is actually asking your MCP server. The
+`logviewer` container reads the shared log volume and renders both servers'
+traffic as a chat — requests from the client in blue on the right, the server's
+answers in grey on the left, errors in red, with duration, row count and
+response size as the receipt under each reply.
+
+**→ <http://localhost:8810>** (up with the rest of the stack; nothing to start)
+
+![the log viewer](docs/logviewer.png)
+
+- The segmented control at the top switches between the **advanced** and
+  **simple** servers.
+- **keep-alives** reveals the health-check pings and protocol notifications,
+  hidden by default so they do not bury the real calls.
+- **follow** pins the view to the newest message.
+- It polls every 1.5 s, so a call shows up about as fast as you can switch
+  windows.
+
+It is standard-library Python with no dependencies, mounts the log volume
+**read-only**, never connects to the database and holds no credentials. It
+shows what the servers logged and nothing more — in particular the logs record
+the *shape* of a response (rows, bytes, duration), never the rows themselves, so
+a 10 000-row answer does not end up in the viewer or on disk.
+
 ## Logging
 
 Every request and response from both servers, as JSON lines, to **stdout/stderr**
 (so `docker compose logs` works) **and** to the `mcplogs` volume (so it survives
-`docker compose down`).
+`docker compose down`) — which is also what the viewer above reads.
 
 ```bash
 docker compose logs -f mcp-advanced
@@ -276,8 +306,8 @@ Connect directly:
 psql "postgresql://geo_reader@localhost:54329/geodata"
 ```
 
-Host ports are 54329 / 8808 / 8809, chosen to stay out of the way of the usual
-5432/5433 and 5173/5174, and all three listen on `127.0.0.1` only. To reach the
+Host ports are 54329 / 8808 / 8809 / 8810, chosen to stay out of the way of the
+usual 5432/5433 and 5173/5174, and all four listen on `127.0.0.1` only. To reach the
 MCP servers from another machine — a Pi on the LAN, say — set
 `BIND_ADDRESS=0.0.0.0` in `.env`, and at that point set real passwords and add
 the hostname to `MCP_ADVANCED_ALLOWED_HOSTS` / `MCP_SIMPLE_ALLOWED_HOSTS`.
@@ -379,6 +409,9 @@ mcp-advanced/
   server.py             11 tools on the official SDK
   db.py                 async connection pool, parameterised queries
   logging_setup.py      JSON-line logging + the ServerMiddleware audit hook
+logviewer/
+  app.py                stdlib HTTP server, tails the logs by byte offset
+  static/index.html     the chat UI, one file, no build step
 docs/
   DATA_SOURCES.md       what is loaded, from where, under which licence
   DATA_MODEL.md         ERD and every mapping decision
@@ -462,8 +495,14 @@ the boundaries cover all of Switzerland regardless.
 have no districts at all. See
 [DATA_MODEL.md](docs/DATA_MODEL.md#optional-relationships-are-modelled-as-optional).
 
-**Port already in use** — change `DB_HOST_PORT`, `MCP_ADVANCED_PORT` or
-`MCP_SIMPLE_PORT` in `.env`, and update the allowed hosts to match.
+**The log viewer says "no traffic yet"** — nothing has called that server since
+the log volume was created. Call a tool, or tick **keep-alives**: the advanced
+server's health check pings every 15 s, so there is always something to see
+there. The simple server only logs once a client connects to it.
+
+**Port already in use** — change `DB_HOST_PORT`, `MCP_ADVANCED_PORT`,
+`MCP_SIMPLE_PORT` or `LOGVIEWER_PORT` in `.env`, and update the allowed hosts to
+match.
 
 ## Licence
 

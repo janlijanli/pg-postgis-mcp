@@ -9,9 +9,9 @@
 # .env when you want to change something; it documents every knob.
 #
 # Host ports are deliberately unusual to stay out of the way of other local
-# stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP). All three
-# bind 127.0.0.1 only, so nothing here is reachable from the network until you
-# set BIND_ADDRESS.
+# stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP),
+# 8810 (the log viewer, http://localhost:8810). All four bind 127.0.0.1 only,
+# so nothing here is reachable from the network until you set BIND_ADDRESS.
 #
 # The passwords below are COMMITTED, KNOWN, PLAYGROUND VALUES. That is the
 # trade for "git clone && docker compose up": this is a local playground whose
@@ -184,6 +184,35 @@ services:
     restart: unless-stopped
     stdin_open: true
     tty: false
+
+  # ------------------------------------------------- MCP traffic, as a chat
+  # Reads the shared log volume read-only and renders both servers' JSON lines
+  # as an iMessage-style thread: requests on the right, answers on the left.
+  # It never talks to the database and holds no credentials.
+  logviewer:
+    build:
+      context: ./logviewer
+    image: pgmcp-logviewer:0.1.0
+    container_name: pgmcp-logviewer
+    environment:
+      MCP_LOG_DIR: /var/log/mcp
+      VIEWER_PORT: "8000"
+      # Show one line per HTTP request from the browser. Off by default: the
+      # page polls, so it would be noisy.
+      VIEWER_ACCESS_LOG: ${VIEWER_ACCESS_LOG:-0}
+    volumes:
+      - mcplogs:/var/log/mcp:ro
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${LOGVIEWER_PORT:-8810}:8000"
+    restart: unless-stopped
+    # Deliberately not depends_on the MCP servers: the viewer is useful on its
+    # own and should come up even when one of them is down.
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/servers', timeout=5)\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
 volumes:
   pgdata:
