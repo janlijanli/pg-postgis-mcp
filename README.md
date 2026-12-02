@@ -115,6 +115,45 @@ Or copy [`.mcp.json.example`](.mcp.json.example) into your project's
 }
 ```
 
+### Claude Desktop (the chat app)
+
+The chat app reads a different file from Claude Code —
+`~/Library/Application Support/Claude/claude_desktop_config.json` — and
+`claude mcp add` does not touch it. Merge
+[`.mcp.json.desktop.example`](.mcp.json.desktop.example) into it, keeping
+whatever is already there:
+
+```json
+{
+  "mcpServers": {
+    "swiss-geo": {
+      "command": "/usr/local/bin/docker",
+      "args": ["exec", "-i", "-e", "MCP_TRANSPORT=stdio", "pgmcp-advanced", "python", "-u", "server.py"]
+    },
+    "swiss-geo-simple": {
+      "command": "/usr/local/bin/docker",
+      "args": ["exec", "-i", "pgmcp-simple", "/srv/mcp_simple.sh"]
+    }
+  }
+}
+```
+
+Four things that are easy to get wrong here:
+
+- **stdio, not the HTTP URL.** The desktop build validates URL-based MCP servers
+  against `https:`, so `http://localhost:8808/mcp` is rejected. Both servers
+  already speak stdio inside their containers, so `docker exec -i` sidesteps the
+  question without a bridge such as `mcp-remote`.
+- **Absolute path to `docker`.** A GUI app does not inherit your shell's `PATH`.
+  `/usr/local/bin/docker` is where Docker Desktop puts it; check with
+  `which docker`.
+- **The stack has to be running first.** `docker exec` into a stopped container
+  fails and the app reports the server as unavailable. `docker compose up -d`
+  before you launch the app.
+- **Restart the app** — it reads that file only at start-up. The app also keeps
+  its own preferences in the same file, so if it ever rewrites it the entries can
+  disappear; re-add them if the servers stop showing up.
+
 ### stdio instead
 
 If your client does not do streamable HTTP, attach over stdio by having it spawn
