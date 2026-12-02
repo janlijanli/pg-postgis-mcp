@@ -4,19 +4,44 @@
 #   docker compose up
 #
 # brings up the database, provisions the schema, downloads and loads the data,
-# and then starts both MCP servers. The first run downloads ~90 MB and takes a
-# few minutes; afterwards the data sits in a volume and start-up is seconds.
+# and then starts both MCP servers -- with no .env file and no other step. Every
+# setting below has a default; .env only overrides them. Copy .env.example to
+# .env when you want to change something; it documents every knob.
 #
 # Host ports are deliberately unusual to stay out of the way of other local
-# stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP).
+# stacks: 54329 (postgres), 8808 (advanced MCP), 8809 (simple MCP). All three
+# bind 127.0.0.1 only, so nothing here is reachable from the network until you
+# set BIND_ADDRESS.
+#
+# The passwords below are COMMITTED, KNOWN, PLAYGROUND VALUES. That is the
+# trade for "git clone && docker compose up": this is a local playground whose
+# ports do not leave the loopback interface, and whose data is public open
+# government data. If you set BIND_ADDRESS, or run this anywhere other people
+# can reach, put real passwords in .env first.
 # ===========================================================================
 
 name: pg-postgis-mcp
 
-x-db-env: &db-env
+# BIND_ADDRESS is where the published ports listen. 127.0.0.1 keeps the stack on
+# this machine; set BIND_ADDRESS=0.0.0.0 to attach an MCP client from elsewhere
+# (a Pi on the LAN, say) -- and set the passwords when you do.
+
+# The loader needs to create tables; it connects as the owner.
+x-owner-env: &owner-env
   PGHOST: db
   PGPORT: "5432"
   PGDATABASE: ${POSTGRES_DB:-geodata}
+  PGUSER: geo_owner
+  PGPASSWORD: ${GEO_OWNER_PASSWORD:-pgmcp-owner-dev}
+
+# Both MCP servers connect read-only. Defined once so the two services cannot
+# drift apart, and so a password change has one place to happen.
+x-reader-env: &reader-env
+  PGHOST: db
+  PGPORT: "5432"
+  PGDATABASE: ${POSTGRES_DB:-geodata}
+  PGUSER: geo_reader
+  PGPASSWORD: ${GEO_READER_PASSWORD:-pgmcp-reader-dev}
 
 services:
   # ------------------------------------------------------------------ database
@@ -33,11 +58,12 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-geodata}
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-pgmcp-super-dev}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
-      # Consumed by db/initdb/00_init.sh, not by the image itself.
-      GEO_OWNER_PASSWORD: ${GEO_OWNER_PASSWORD:?set GEO_OWNER_PASSWORD in .env}
-      GEO_READER_PASSWORD: ${GEO_READER_PASSWORD:?set GEO_READER_PASSWORD in .env}
+      # Consumed by db/initdb/00_init.sh, not by the image itself. These are
+      # only read on the very first start, when the roles are created.
+      GEO_OWNER_PASSWORD: ${GEO_OWNER_PASSWORD:-pgmcp-owner-dev}
+      GEO_READER_PASSWORD: ${GEO_READER_PASSWORD:-pgmcp-reader-dev}
       GEO_SRID: ${GEO_SRID:-2056}
     command:
       - postgres
@@ -58,7 +84,7 @@ services:
       - ./db/initdb:/docker-entrypoint-initdb.d:ro
       - ./db/sql:/opt/geo/sql:ro
     ports:
-      - "${DB_HOST_PORT:-54329}:5432"
+      - "${BIND_ADDRESS:-127.0.0.1}:${DB_HOST_PORT:-54329}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-postgres} -d ${POSTGRES_DB:-geodata}"]
       interval: 5s
@@ -79,9 +105,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      <<: *db-env
-      PGUSER: geo_owner
-      PGPASSWORD: ${GEO_OWNER_PASSWORD:?}
+      <<: *owner-env
       MADD_CANTONS: ${MADD_CANTONS:-bs}
       SB3D_EDITION: ${SB3D_EDITION:-swissboundaries3d_2026-01}
       LOAD_PLZ: ${LOAD_PLZ:-1}
@@ -104,10 +128,8 @@ services:
       loader:
         condition: service_completed_successfully
     environment:
-      <<: *db-env
       # Read-only role. The advanced server never needs more.
-      PGUSER: geo_reader
-      PGPASSWORD: ${GEO_READER_PASSWORD:?}
+      <<: *reader-env
       PGAPPNAME: pg-postgis-mcp-advanced
       MCP_TRANSPORT: ${MCP_ADVANCED_TRANSPORT:-streamable-http}
       MCP_HTTP_PORT: "8000"
@@ -125,7 +147,7 @@ services:
     volumes:
       - mcplogs:/var/log/mcp
     ports:
-      - "${MCP_ADVANCED_PORT:-8808}:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MCP_ADVANCED_PORT:-8808}:8000"
     restart: unless-stopped
     healthcheck:
       # An unsupported method is enough: a JSON-RPC error means the endpoint is
@@ -148,9 +170,7 @@ services:
       loader:
         condition: service_completed_successfully
     environment:
-      <<: *db-env
-      PGUSER: geo_reader
-      PGPASSWORD: ${GEO_READER_PASSWORD:?}
+      <<: *reader-env
       MCP_LOG_FILE: /var/log/mcp/simple.jsonl
       MCP_MAX_ROWS: ${MCP_MAX_ROWS:-200}
       MCP_HTTP_PORT: "8000"
@@ -160,7 +180,7 @@ services:
     volumes:
       - mcplogs:/var/log/mcp
     ports:
-      - "${MCP_SIMPLE_PORT:-8809}:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MCP_SIMPLE_PORT:-8809}:8000"
     restart: unless-stopped
     stdin_open: true
     tty: false

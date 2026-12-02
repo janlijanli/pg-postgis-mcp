@@ -32,17 +32,14 @@ Both are reachable on `localhost`, both log every request and response.
 ## Quick start
 
 ```bash
-cp .env.example .env
+git clone https://github.com/janlijanli/pg-postgis-mcp.git && cd pg-postgis-mcp
 ```
-
-Edit the three passwords in `.env` (they have no defaults — the stack refuses to
-start without them), then:
 
 ```bash
 docker compose up
 ```
 
-That one command provisions the schema, downloads ~90 MB of open data, loads it,
+That is the whole setup — no `.env` to create, no other step. That one command provisions the schema, downloads ~90 MB of open data, loads it,
 and starts both MCP servers. **The first run took 78 seconds** on an M-series
 Mac with a fast connection, of which ~58 s was download and load; budget several
 minutes on a slow link or a Raspberry Pi. Afterwards the data lives in a volume
@@ -51,6 +48,21 @@ and the downloads are cached, so a restart is seconds:
 ```bash
 docker compose up -d
 ```
+
+Everything has a default in `docker-compose.yml`, including the role passwords,
+which makes a bare clone runnable. **Those defaults are committed, so they are
+public passwords** — the trade that buys `clone && up`. It is defensible because
+all three published ports bind `127.0.0.1` only, and the data is public open
+government data. `.env` is purely for overrides:
+
+```bash
+cp .env.example .env
+```
+
+[`.env.example`](.env.example) documents every knob. Set real passwords there
+(and drop the `pgdata` volume, since they are only read when the roles are
+created) if you change `BIND_ADDRESS` or run this where other people can reach
+it.
 
 Verify:
 
@@ -265,7 +277,10 @@ psql "postgresql://geo_reader@localhost:54329/geodata"
 ```
 
 Host ports are 54329 / 8808 / 8809, chosen to stay out of the way of the usual
-5432/5433 and 5173/5174.
+5432/5433 and 5173/5174, and all three listen on `127.0.0.1` only. To reach the
+MCP servers from another machine — a Pi on the LAN, say — set
+`BIND_ADDRESS=0.0.0.0` in `.env`, and at that point set real passwords and add
+the hostname to `MCP_ADVANCED_ALLOWED_HOSTS` / `MCP_SIMPLE_ALLOWED_HOSTS`.
 
 ## Data
 
@@ -371,8 +386,19 @@ docs/
 
 ## Troubleshooting
 
-**`required variable GEO_OWNER_PASSWORD is missing a value`** — you have not
-created `.env`. `cp .env.example .env` and set the three passwords.
+**Changed a password and now a service cannot connect** — the role passwords are
+only read on the first start, when the roles are created. After editing them in
+`.env`, drop the `pgdata` volume (see *Reloading and resetting*), or change the
+role in place:
+
+```bash
+docker compose exec db psql -U postgres -d geodata -c "ALTER ROLE geo_reader PASSWORD 'new-one'"
+```
+
+**Cannot reach the MCP servers from another machine** — the published ports bind
+`127.0.0.1` by default. Set `BIND_ADDRESS=0.0.0.0` in `.env`, add that
+machine's authority to `MCP_ADVANCED_ALLOWED_HOSTS` / `MCP_SIMPLE_ALLOWED_HOSTS`
+(see the next entry), and set real passwords first.
 
 **`421 Misdirected Request` / `Invalid Host header`** — the SDK's DNS-rebinding
 protection checks the `Host` header, and the container binds `0.0.0.0`. The
