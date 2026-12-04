@@ -82,7 +82,7 @@ erDiagram
         geometry geom "Point 2056"
     }
     WAERMEERZEUGER {
-        bigint egid PK_FK
+        bigint egid PK, FK
         enum zweck PK "heizung | warmwasser"
         smallint rang PK "1 | 2"
         int waermeerzeuger_code FK "code.waermeerzeuger"
@@ -90,7 +90,7 @@ erDiagram
         date aktualisiert_am
     }
     EINGANG {
-        bigint egid PK_FK
+        bigint egid PK, FK
         smallint edid PK
         bigint egaid UK "address identifier"
         text hausnummer
@@ -100,7 +100,7 @@ erDiagram
         geometry geom "Point 2056"
     }
     WOHNUNG {
-        bigint egid PK_FK
+        bigint egid PK, FK
         int ewid PK
         smallint edid FK
         int stockwerk_code FK "code.stockwerk"
