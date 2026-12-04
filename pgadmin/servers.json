@@ -1,0 +1,34 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "geodata (read-only, as the MCP servers see it)",
+      "Group": "pg-postgis-mcp",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "geodata",
+      "Username": "geo_reader",
+      "SSLMode": "prefer",
+      "Comment": "The role both MCP servers connect as: SELECT only, 30s statement timeout, no rights on the stage schema. Start here - this is exactly what a language model can reach.",
+      "ConnectionParameters": {
+        "sslmode": "prefer",
+        "connect_timeout": 10,
+        "passfile": "/var/lib/pgadmin/pgpass"
+      }
+    },
+    "2": {
+      "Name": "geodata (owner, can see stage)",
+      "Group": "pg-postgis-mcp",
+      "Host": "db",
+      "Port": 5432,
+      "MaintenanceDB": "geodata",
+      "Username": "geo_owner",
+      "SSLMode": "prefer",
+      "Comment": "Owns every schema and table, and is the role the loader uses. Not a superuser. Use this one to look at the stage schema or to re-run a transform by hand.",
+      "ConnectionParameters": {
+        "sslmode": "prefer",
+        "connect_timeout": 10,
+        "passfile": "/var/lib/pgadmin/pgpass"
+      }
+    }
+  }
+}

@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP traffic — pg-postgis-mcp</title>
+<style>
+  :root {
+    --bg: #ffffff; --bg-head: #f6f6f6cc; --line: #d8d8dc;
+    --txt: #000; --muted: #8a8a8e;
+    --out: #0b84ff; --out-txt: #fff;
+    --in: #e9e9eb;  --in-txt: #000;
+    --err: #d70015; --ok: #248a3d; --code: #00000010;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000; --bg-head: #1c1c1ecc; --line: #2c2c2e;
+      --txt: #fff; --muted: #8e8e93;
+      --out: #0b84ff; --out-txt: #fff;
+      --in: #26262a;  --in-txt: #fff;
+      --err: #ff453a; --ok: #30d158; --code: #ffffff14;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--txt);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    position: sticky; top: 0; z-index: 5;
+    backdrop-filter: saturate(180%) blur(20px);
+    background: var(--bg-head); border-bottom: 1px solid var(--line);
+    padding: 10px 16px 11px;
+  }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  h1 small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; background: var(--code); border-radius: 9px; padding: 2px; }
+  .seg button {
+    appearance: none; border: 0; background: transparent; color: var(--txt);
+    font: inherit; font-size: 13px; font-weight: 500;
+    padding: 5px 13px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+  }
+  .seg button[aria-pressed="true"] { background: var(--bg); box-shadow: 0 1px 3px #0003; }
+  .spacer { flex: 1 1 auto; }
+  label.chk { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .live { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.stale { background: var(--muted); }
+  .dot.err { background: var(--err); }
+
+  main { flex: 1 1 auto; overflow-y: auto; padding: 18px 16px 28px; }
+  .thread { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 3px; }
+
+  .sep { text-align: center; color: var(--muted); font-size: 11px; font-weight: 600;
+         text-transform: uppercase; letter-spacing: .04em; margin: 20px 0 10px; }
+  .sys { text-align: center; color: var(--muted); font-size: 12px; margin: 12px auto; max-width: 560px; }
+  .sys code { background: var(--code); padding: 1px 5px; border-radius: 5px; font-size: 11px; }
+
+  .msg { display: flex; margin-top: 10px; }
+  .msg.out { justify-content: flex-end; }
+  .msg.in  { justify-content: flex-start; }
+  /* The column owns the width cap; the bubble sizes to its own content inside
+     it. Without this the flex item shrank to the wrapped width and a nowrap
+     heading like "tools/list" overflowed and was clipped. */
+  .col { display: flex; flex-direction: column; max-width: 78%; min-width: 0; }
+  .out .col { align-items: flex-end; }
+  .in  .col { align-items: flex-start; }
+  .bubble {
+    position: relative; max-width: 100%; width: fit-content;
+    padding: 9px 14px; border-radius: 19px;
+    /* break-word, not anywhere: "anywhere" shrinks the box's intrinsic width
+       and splits names like building_by_egid even when they would have fit. */
+    overflow-wrap: break-word;
+  }
+  .out .bubble { background: var(--out); color: var(--out-txt); border-bottom-right-radius: 5px; }
+  .col > .meta { align-self: stretch; }
+  .in  .bubble { background: var(--in);  color: var(--in-txt);  border-bottom-left-radius: 5px; }
+  /* nowrap so "tools/list" is not broken at the slash into a two-line sliver;
+     the method is its own span, so the line can still break between them. */
+  .tool { font-weight: 600; font-size: 14px; white-space: nowrap; }
+  .method { font-weight: 400; opacity: .72; font-size: 12px; white-space: nowrap; }
+  pre {
+    margin: 7px 0 0; padding: 8px 10px; border-radius: 11px; background: var(--code);
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; max-height: 15em;
+  }
+  .out pre { background: #ffffff26; }
+  pre.clip { max-height: 5.4em; overflow: hidden; }
+  .more {
+    appearance: none; border: 0; background: transparent; cursor: pointer; padding: 3px 0 0;
+    font: inherit; font-size: 11px; font-weight: 600; color: inherit; opacity: .75;
+    text-decoration: underline;
+  }
+  .meta { font-size: 11px; color: var(--muted); margin: 3px 4px 0; }
+  .out .meta { text-align: right; }
+  .receipt { display: inline-flex; gap: 7px; align-items: center; }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--code); }
+  .bad { color: var(--err); font-weight: 600; }
+  .errtxt { margin-top: 6px; font-size: 12.5px; }
+  .trunc { font-size: 11px; opacity: .7; margin-top: 4px; font-style: italic; }
+  .in .errtxt { color: var(--err); }
+
+  .empty { text-align: center; color: var(--muted); margin: 64px auto; max-width: 440px; font-size: 14px; }
+  .empty code { background: var(--code); padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+  footer { border-top: 1px solid var(--line); padding: 8px 16px; font-size: 11px; color: var(--muted);
+           text-align: center; background: var(--bg-head); }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>MCP traffic<small id="sub">pg-postgis-mcp</small></h1>
+    <div class="seg" id="seg" role="group" aria-label="Which server"></div>
+    <span class="spacer"></span>
+    <label class="chk"><input type="checkbox" id="noise"> keep-alives</label>
+    <label class="chk"><input type="checkbox" id="follow" checked> follow</label>
+    <span class="live"><span class="dot" id="dot"></span><span id="status">connecting…</span></span>
+  </div>
+</header>
+
+<main id="main">
+  <div class="thread" id="thread"></div>
+  <div class="empty" id="empty" hidden></div>
+</main>
+
+<footer id="foot"></footer>
+
+<script>
+"use strict";
+
+// Requests (client → MCP server) are the blue bubbles on the right; the
+// server's answers are grey on the left. Both servers write the same JSON
+// lines, so one renderer handles the pair -- only the event names differ.
+const OUT_EVENTS = new Set(["request", "tool_call_start"]);
+// The shell server records the handshake and the tool catalogue as one line
+// each, carrying what it answered -- so they belong on the server's side of
+// the thread, not in the middle as housekeeping.
+const IN_EVENTS  = new Set(["response", "tool_call_end", "initialize", "tools_list"]);
+
+// `cursor` is how far into `events` the thread has been rendered. New events
+// are appended rather than the thread being rebuilt, so a <pre> you expanded
+// stays expanded and the scroll position is not yanked on every poll.
+// `expanded` keys off each event's own id, so even a full rebuild (filter
+// change, server switch) restores what was open.
+const state = {
+  server: "advanced", pos: 0, events: [], seen: new Set(),
+  cursor: 0, day: null, nextId: 1, expanded: new Set(), timer: null,
+};
+
+const el = {
+  seg: document.getElementById("seg"),
+  thread: document.getElementById("thread"),
+  empty: document.getElementById("empty"),
+  main: document.getElementById("main"),
+  status: document.getElementById("status"),
+  dot: document.getElementById("dot"),
+  sub: document.getElementById("sub"),
+  foot: document.getElementById("foot"),
+  noise: document.getElementById("noise"),
+  follow: document.getElementById("follow"),
+};
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function hhmm(ts) {
+  const d = new Date(ts);
+  return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function dayOf(ts) {
+  const d = new Date(ts);
+  return isNaN(d) ? "" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** A keep-alive or protocol housekeeping message, hidden unless asked for. */
+function isNoise(e) {
+  const m = e.method || "";
+  // The handshake (initialize) is deliberately NOT noise: seeing what the
+  // client and server agreed on is half the point of this page.
+  if (m === "ping" || m === "notifications/initialized") return true;
+  if (e.event === "notification") return true;
+  if (e.event === "ignored") return true;
+  return false;
+}
+
+function side(e) {
+  if (OUT_EVENTS.has(e.event)) return "out";
+  if (IN_EVENTS.has(e.event)) return "in";
+  return "sys";
+}
+
+function block(text, key) {
+  const long = text.split("\n").length > 4 || text.length > 260;
+  if (!long) return `<pre>${esc(text)}</pre>`;
+  const open = state.expanded.has(key);
+  return `<pre class="${open ? "" : "clip"}">${esc(text)}</pre>` +
+         `<button class="more" type="button" data-key="${esc(key)}">` +
+         `${open ? "show less" : "show all"}</button>`;
+}
+
+function jsonBlock(value, key) {
+  return block(JSON.stringify(value, null, 2), key);
+}
+
+/** The payload the server sent back, whole or truncated. */
+function bodyBlock(e) {
+  const key = `${e.__id}:body`;
+  if (e.body !== undefined) return jsonBlock(e.body, key);
+  if (e.body_preview !== undefined) {
+    const note = `<div class="trunc">truncated — ${Number(e.body_chars || 0).toLocaleString()} characters in full</div>`;
+    return block(e.body_preview, key) + note;
+  }
+  if (e.body_error) return `<div class="trunc">${esc(e.body_error)}</div>`;
+  return "";
+}
+
+function renderOut(e) {
+  const tool = e.tool || null;
+  const head = tool
+    ? `<span class="tool">${esc(tool)}</span> <span class="method">${esc(e.method || "tools/call")}</span>`
+    : `<span class="tool">${esc(e.method || e.event)}</span>`;
+  const args = e.arguments !== undefined ? e.arguments : e.params;
+  const body = args && Object.keys(args).length ? jsonBlock(args, `${e.__id}:args`) : "";
+  return `<div class="msg out"><div class="col"><div class="bubble">${head}${body}</div>` +
+         `<div class="meta">${hhmm(e.ts)}${e.request_id != null ? " · #" + esc(e.request_id) : ""}</div></div></div>`;
+}
+
+function renderIn(e) {
+  // The advanced server records status "ok" for a call that completed and
+  // returned an error *result* to the client -- tool_error marks those, and to
+  // a reader they are failures just the same.
+  const failed = (e.status && e.status !== "ok") || e.tool_error === true;
+  const bits = [];
+  if (e.duration_ms != null) bits.push(`${e.duration_ms} ms`);
+  const rows = e.row_count != null ? e.row_count : e.rows;
+  if (rows != null) bits.push(`${rows} row${rows === 1 ? "" : "s"}`);
+  if (e.features != null) bits.push(`${e.features} features`);
+  if (e.bytes != null) bits.push(`${(e.bytes / 1024).toFixed(1)} kB`);
+
+  const head = e.tool
+    ? `<span class="tool">${esc(e.tool)}</span>`
+    : `<span class="tool">${esc(e.method || e.event)}</span>`;
+  const label = e.tool_error === true && (!e.status || e.status === "ok")
+    ? "tool error" : (e.status || "ok");
+  const status = `<span class="pill${failed ? " bad" : ""}">${esc(label)}</span>`;
+  const err = (e.error || e.error_type)
+    ? `<div class="errtxt">${esc(e.error_type ? e.error_type + ": " : "")}${esc(e.error || "")}</div>`
+    : "";
+  const client = e.client ? ` <span class="method">for ${esc(e.client)}</span>` : "";
+  return `<div class="msg in"><div class="col"><div class="bubble">${head}${client} ${status}${err}${bodyBlock(e)}</div>` +
+         `<div class="meta"><span class="receipt">${esc(hhmm(e.ts))}` +
+         (bits.length ? ` · ${esc(bits.join(" · "))}` : "") + `</span></div></div></div>`;
+}
+
+function renderSys(e) {
+  const detail = { ...e };
+  ["ts", "event", "level", "server"].forEach((k) => delete detail[k]);
+  const extra = Object.keys(detail).length
+    ? " " + Object.entries(detail)
+        .map(([k, v]) => `<code>${esc(k)}=${esc(typeof v === "object" ? JSON.stringify(v) : v)}</code>`)
+        .join(" ")
+    : "";
+  return `<div class="sys"><strong>${esc(e.event)}</strong>${extra} · ${esc(hhmm(e.ts))}</div>`;
+}
+
+function eventHtml(e) {
+  let html = "";
+  const d = dayOf(e.ts);
+  if (d && d !== state.day) { html += `<div class="sep">${esc(d)}</div>`; state.day = d; }
+  const s = side(e);
+  return html + (s === "out" ? renderOut(e) : s === "in" ? renderIn(e) : renderSys(e));
+}
+
+/** Append everything not yet on screen. Existing nodes are never touched. */
+function draw() {
+  let html = "";
+  for (; state.cursor < state.events.length; state.cursor++) {
+    const e = state.events[state.cursor];
+    if (!el.noise.checked && isNoise(e)) continue;
+    html += eventHtml(e);
+  }
+
+  const atBottom = el.main.scrollHeight - el.main.scrollTop - el.main.clientHeight < 80;
+  if (html) el.thread.insertAdjacentHTML("beforeend", html);
+
+  const anyShown = el.thread.children.length > 0;
+  el.empty.hidden = anyShown;
+  if (!anyShown) {
+    el.empty.innerHTML = state.events.length
+      ? `Nothing but keep-alives so far. Tick <strong>keep-alives</strong> to see them, or call a tool.`
+      : `No traffic yet on the <strong>${esc(state.server)}</strong> server.<br><br>` +
+        `Attach a client and call a tool, or try<br><code>claude mcp add --transport http swiss-geo http://localhost:8808/mcp</code>`;
+  }
+
+  if (html && el.follow.checked && atBottom) el.main.scrollTop = el.main.scrollHeight;
+}
+
+/** Rebuild from scratch — only on an explicit user action, never on a poll. */
+function redraw() {
+  el.thread.innerHTML = "";
+  state.cursor = 0;
+  state.day = null;
+  draw();
+  if (el.follow.checked) el.main.scrollTop = el.main.scrollHeight;
+}
+
+// One delegated listener on the thread, so appended bubbles work without
+// rebinding anything.
+el.thread.addEventListener("click", (ev) => {
+  const btn = ev.target.closest(".more");
+  if (!btn) return;
+  const pre = btn.previousElementSibling;
+  const clipped = pre.classList.toggle("clip");
+  btn.textContent = clipped ? "show all" : "show less";
+  const key = btn.dataset.key;
+  if (key) { clipped ? state.expanded.delete(key) : state.expanded.add(key); }
+});
+
+function setLive(cls, text) {
+  el.dot.className = "dot" + (cls ? " " + cls : "");
+  el.status.textContent = text;
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/api/log?server=${encodeURIComponent(state.server)}&pos=${state.pos}`);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    let rebuild = false;
+    if (data.reset) {
+      state.events = []; state.seen.clear(); state.expanded.clear();
+      rebuild = true;
+    }
+    state.pos = data.pos;
+    for (const e of data.events) {
+      // The same line can arrive twice after a reset; key on what identifies it.
+      const key = [e.ts, e.event, e.call_id || "", e.tool || "", e.method || ""].join("|");
+      if (state.seen.has(key)) continue;
+      state.seen.add(key);
+      e.__id = state.nextId++;
+      state.events.push(e);
+    }
+    if (state.events.length > 1200) {
+      state.events = state.events.slice(-800);
+      rebuild = true;  // indices moved, so the thread has to be rebuilt once
+    }
+    rebuild ? redraw() : draw();
+    setLive("", data.missing ? "no log file yet" : `live · ${state.events.length} events`);
+    el.foot.textContent = data.missing
+      ? `${state.server}: no log file yet — the server writes one on its first request.`
+      : `${state.server}.jsonl${Number.isFinite(data.size) ? ` · ${(data.size / 1024).toFixed(1)} kB on disk` : ""}` +
+        ` · polling every 1.5 s`;
+  } catch (err) {
+    setLive("err", "disconnected");
+    el.foot.textContent = String(err);
+  }
+}
+
+function selectServer(key) {
+  state.server = key;
+  state.pos = 0;
+  state.events = [];
+  state.seen.clear();
+  state.expanded.clear();
+  el.seg.querySelectorAll("button").forEach((b) =>
+    b.setAttribute("aria-pressed", String(b.dataset.key === key)));
+  redraw();
+  poll();
+}
+
+async function boot() {
+  const r = await fetch("/api/servers");
+  const { servers, log_dir } = await r.json();
+  el.sub.textContent = `reading ${log_dir}`;
+  el.seg.innerHTML = servers.map((s) =>
+    `<button type="button" data-key="${esc(s.key)}" aria-pressed="false">${esc(s.label)}</button>`).join("");
+  el.seg.querySelectorAll("button").forEach((b) =>
+    b.addEventListener("click", () => selectServer(b.dataset.key)));
+  el.noise.addEventListener("change", redraw);
+  el.follow.addEventListener("change", () => {
+    if (el.follow.checked) el.main.scrollTop = el.main.scrollHeight;
+  });
+  selectServer(servers.find((s) => s.present && s.bytes > 0)?.key || "advanced");
+  state.timer = setInterval(poll, 1500);
+}
+
+boot();
+</script>
+</body>
+</html>

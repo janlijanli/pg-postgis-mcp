@@ -1,0 +1,17 @@
+{
+  "//": "Alternative: attach over stdio instead of HTTP. The client spawns a process inside the running container, so the stack must already be up (docker compose up -d). This is the pattern to use if your client does not support streamable HTTP.",
+  "mcpServers": {
+    "swiss-geo-simple-stdio": {
+      "type": "stdio",
+      "command": "docker",
+      "args": ["compose", "exec", "-T", "mcp-simple", "/srv/mcp_simple.sh"],
+      "cwd": "/absolute/path/to/pg-postgis-mcp"
+    },
+    "swiss-geo-stdio": {
+      "type": "stdio",
+      "command": "docker",
+      "args": ["compose", "exec", "-T", "-e", "MCP_TRANSPORT=stdio", "mcp-advanced", "python", "-u", "server.py"],
+      "cwd": "/absolute/path/to/pg-postgis-mcp"
+    }
+  }
+}
