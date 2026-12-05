@@ -465,6 +465,9 @@ they are small, and the nesting is what makes the joins worth doing.
 ## Portability
 
 - **arm64 and amd64.** Built and verified on Apple Silicon.
+- **macOS, Linux and Windows.** On Windows use Docker Desktop with the WSL2
+  backend; every image here is amd64, so nothing is emulated. See
+  [Windows](#windows) for the two things that differ.
 - **The official `postgis/postgis` image is amd64-only** — every tag, Alpine
   included (`docker buildx imagetools inspect postgis/postgis:17-3.5-alpine`
   reports `linux/amd64` and nothing else). On Apple Silicon or a Raspberry Pi it
@@ -480,6 +483,50 @@ they are small, and the nesting is what makes the joins worth doing.
   (`PG_SHARED_BUFFERS=128MB`, `PG_WORK_MEM=16MB`) and prefer a small canton. The
   load is I/O-bound; expect the first run to take noticeably longer than on a
   laptop.
+
+## Windows
+
+Docker Desktop with the WSL2 backend runs the whole stack — all five images
+are amd64, nothing is emulated. Two things differ.
+
+**Clone inside WSL, not on the Windows drive.** A checkout under `/mnt/c/...`
+bind-mounts across the filesystem boundary and the data load slows to a crawl.
+Put it in your WSL home directory.
+
+**Line endings are pinned, so do not fight them.** Every script here is read by
+Linux inside a container, and Git on Windows rewrites text files to CRLF on
+checkout by default. A shebang ending in `\r` makes the kernel look for an
+interpreter literally named `/bin/sh␍`, and the error is
+
+```text
+sh: ./load.sh: not found
+```
+
+for a file that is plainly there. [`.gitattributes`](.gitattributes) forces LF
+on everything a container touches, so a fresh clone is correct. If you cloned
+before that existed, refresh the working tree:
+
+```bash
+git rm --cached -r . && git reset --hard
+```
+
+**Attaching a client.** Claude Code is identical (`claude mcp add --transport
+http …`). For the chat app, the config lives at
+`%APPDATA%\Claude\claude_desktop_config.json` and the entries are in
+[`.mcp.json.desktop.windows.example`](.mcp.json.desktop.windows.example) — the
+only difference is a bare `docker` rather than an absolute path, because
+Windows GUI apps inherit the system PATH.
+
+The `.mcpb` bundles install on Windows too. They call `docker.exe` directly
+there instead of going through the shell launcher, because Node refuses to
+spawn `.bat`/`.cmd` without a shell, and because a bare `docker` resolves on
+Windows. The trade-off: Windows does not get the launcher's pre-flight checks,
+so a stopped container shows docker's own error rather than a sentence telling
+you to run `docker compose up -d`.
+
+The Windows paths are reasoned from the platform's behaviour and the bundle
+manifests resolve correctly for `win32`, but this has not been run on a Windows
+machine — if something is off, that is where to look first.
 
 ## Reloading and resetting
 

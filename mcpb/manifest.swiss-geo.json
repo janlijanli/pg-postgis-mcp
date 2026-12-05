@@ -26,7 +26,8 @@
   "compatibility": {
     "platforms": [
       "darwin",
-      "linux"
+      "linux",
+      "win32"
     ]
   },
   "name": "swiss-geo",
@@ -44,6 +45,21 @@
         "PGMCP_CONTAINER": "pgmcp-advanced",
         "PGMCP_DOCKER": "${user_config.docker_path}",
         "PGMCP_CONTAINER_OVERRIDE": "${user_config.container_name}"
+      },
+      "platform_overrides": {
+        "win32": {
+          "command": "docker",
+          "args": [
+            "exec",
+            "-i",
+            "-e",
+            "MCP_TRANSPORT=stdio",
+            "pgmcp-advanced",
+            "python",
+            "-u",
+            "server.py"
+          ]
+        }
       }
     }
   },

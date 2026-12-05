@@ -1,0 +1,39 @@
+# ===========================================================================
+# Line endings.
+#
+# Everything in this repository is read by Linux inside a container. Git on
+# Windows defaults to core.autocrlf=true, which rewrites text files to CRLF on
+# checkout -- and a shell script whose shebang ends in \r makes the kernel look
+# for an interpreter literally named "/bin/sh\r". The error you get is
+#
+#     sh: ./load.sh: not found
+#
+# for a file that is plainly there, which is a miserable thing to debug. So the
+# line endings are pinned here rather than left to the clone's configuration.
+# ===========================================================================
+
+# Normalise on commit, check out as LF everywhere, on every platform.
+* text=auto eol=lf
+
+# Scripts and anything a container reads: LF, no exceptions.
+*.sh      text eol=lf
+*.sql     text eol=lf
+*.py      text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.json    text eol=lf
+*.md      text eol=lf
+*.example text eol=lf
+Dockerfile      text eol=lf
+.env.example    text eol=lf
+.gitattributes  text eol=lf
+
+# Windows batch files are the one thing that genuinely wants CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Never touch these: .mcpb is a zip, and newline translation corrupts both.
+*.mcpb binary
+*.png  binary
+*.gpkg binary
+*.zip  binary
