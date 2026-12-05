@@ -1,0 +1,13 @@
+{
+  "//": "Windows version. Merge mcpServers into %APPDATA%\\Claude\\claude_desktop_config.json, keeping whatever is already there, then restart the app. A bare \"docker\" works because Windows GUI apps inherit the system PATH and Docker Desktop puts itself on it; if it does not resolve, replace it with the full path, e.g. C:\\\\Program Files\\\\Docker\\\\Docker\\\\resources\\\\bin\\\\docker.exe (backslashes doubled in JSON). Bring the stack up (docker compose up -d) before launching the app.",
+  "mcpServers": {
+    "swiss-geo": {
+      "command": "docker",
+      "args": ["exec", "-i", "-e", "MCP_TRANSPORT=stdio", "pgmcp-advanced", "python", "-u", "server.py"]
+    },
+    "swiss-geo-simple": {
+      "command": "docker",
+      "args": ["exec", "-i", "pgmcp-simple", "/srv/mcp_simple.sh"]
+    }
+  }
+}

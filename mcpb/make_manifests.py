@@ -27,7 +27,7 @@ COMMON = {
     "icon": "icon.png",
     "keywords": ["postgis", "postgresql", "geospatial", "gis", "switzerland",
                  "gwr", "swisstopo", "openstreetdata"],
-    "compatibility": {"platforms": ["darwin", "linux"]},
+    "compatibility": {"platforms": ["darwin", "linux", "win32"]},
 }
 
 USER_CONFIG = {
@@ -69,6 +69,8 @@ BUNDLES = {
         "mode": "advanced",
         "container": "pgmcp-advanced",
         "port": 8808,
+        "win_args": ["exec", "-i", "-e", "MCP_TRANSPORT=stdio",
+                     "pgmcp-advanced", "python", "-u", "server.py"],
     },
     "swiss-geo-simple": {
         "display_name": "Swiss geodata — PostGIS (simple shell server)",
@@ -85,6 +87,7 @@ BUNDLES = {
         "mode": "simple",
         "container": "pgmcp-simple",
         "port": 8809,
+        "win_args": ["exec", "-i", "pgmcp-simple", "/srv/mcp_simple.sh"],
     },
 }
 
@@ -149,6 +152,18 @@ def main() -> int:
                         "PGMCP_CONTAINER": spec["container"],
                         "PGMCP_DOCKER": "${user_config.docker_path}",
                         "PGMCP_CONTAINER_OVERRIDE": "${user_config.container_name}",
+                    },
+                    # Windows calls docker.exe directly instead of going
+                    # through the launcher. Two reasons: Node has refused to
+                    # spawn .bat/.cmd without shell:true since the 2024
+                    # argument-injection fix, so a batch launcher is a
+                    # liability; and a Windows GUI app does inherit the system
+                    # PATH (unlike a macOS .app), so a bare "docker" resolves
+                    # where on macOS it would not. The cost is that Windows
+                    # loses the launcher's pre-flight checks -- a stopped
+                    # container shows docker's own error rather than ours.
+                    "platform_overrides": {
+                        "win32": {"command": "docker", "args": spec["win_args"]},
                     },
                 },
             },

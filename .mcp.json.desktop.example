@@ -1,5 +1,5 @@
 {
-  "//": "For the Claude Desktop CHAT app, not Claude Code. Merge mcpServers into ~/Library/Application Support/Claude/claude_desktop_config.json, keeping whatever is already in there, then restart the app. stdio rather than the HTTP URL because that build requires https for URL-based servers; the absolute docker path because a GUI app does not inherit your shell PATH. Bring the stack up (docker compose up -d) before launching the app.",
+  "//": "macOS/Linux. For Windows use .mcp.json.desktop.windows.example. For the Claude Desktop CHAT app, not Claude Code. Merge mcpServers into ~/Library/Application Support/Claude/claude_desktop_config.json, keeping whatever is already in there, then restart the app. stdio rather than the HTTP URL because that build requires https for URL-based servers; the absolute docker path because a GUI app does not inherit your shell PATH. Bring the stack up (docker compose up -d) before launching the app.",
   "mcpServers": {
     "swiss-geo": {
       "command": "/usr/local/bin/docker",

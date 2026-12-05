@@ -26,7 +26,8 @@
   "compatibility": {
     "platforms": [
       "darwin",
-      "linux"
+      "linux",
+      "win32"
     ]
   },
   "name": "swiss-geo-simple",
@@ -44,6 +45,17 @@
         "PGMCP_CONTAINER": "pgmcp-simple",
         "PGMCP_DOCKER": "${user_config.docker_path}",
         "PGMCP_CONTAINER_OVERRIDE": "${user_config.container_name}"
+      },
+      "platform_overrides": {
+        "win32": {
+          "command": "docker",
+          "args": [
+            "exec",
+            "-i",
+            "pgmcp-simple",
+            "/srv/mcp_simple.sh"
+          ]
+        }
       }
     }
   },
